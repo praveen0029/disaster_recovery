@@ -9,13 +9,13 @@ Fully automated via Terraform + `make`, with a Python-based workspace sync pipel
 
 | Layer | Primary (Central India) | Secondary (South India DR) |
 |---|---|---|
-| **Workspace** | `adb-7405617632677144.4.azuredatabricks.net` | `adb-7405614226863773.13.azuredatabricks.net` |
+| **Workspace** | `<primary-workspace-url>` | `<secondary-workspace-url>` |
 | **Resource Group** | `rg-databricks-ci-primary` | `rg-databricks-si-secondary` |
 | **ADLS Gen2** | `adlscilake01` | `adlssilake01` |
 | **Key Vault** | `kv-ci-pri-01` | `kv-si-sec-01` |
-| **Unity Catalog Metastore** | `17ee53a4-2f5b-4601-85a6-291f0e99106a` | `1a65214e-582b-4050-99be-07be61f0014e` |
-| **SQL Warehouse** | `1e0591d3779a8b13` (PRO, active) | Skipped† |
-| **Instance Pool** | `0323-024447-poked135-pool-bbh4k123` | `0323-054339-rebut151-pool-zcfzluxn` |
+| **Unity Catalog Metastore** | `<primary-metastore-id>` | `<secondary-metastore-id>` |
+| **SQL Warehouse** | `<primary-sql-warehouse-id>` (PRO, active) | Skipped† |
+| **Instance Pool** | `<primary-instance-pool-id>` | `<secondary-instance-pool-id>` |
 | **VNet** | `10.0.0.0/16` | `10.1.0.0/16` |
 | **State** | Active (`is_active = true`) | Passive (`is_active = false`) |
 
@@ -36,7 +36,7 @@ Fully automated via Terraform + `make`, with a Python-based workspace sync pipel
 - SQL Warehouse (primary only)
 - Databricks Jobs: `deep-clone-sync`, `uc-sync`, `dr-validation`
 - Groups: `data-engineers`, `data-analysts`, `dr-operators`
-- Admin user: `praveen.ssyy@hotmail.com` (workspace + metastore admin)
+- Admin user: `<your-admin-email>` (workspace + metastore admin)
 
 ---
 
@@ -49,7 +49,7 @@ Fully automated via Terraform + `make`, with a Python-based workspace sync pipel
 
 ```bash
 az login
-az account set --subscription 03a3583d-2be9-4817-8891-9c20cce17316
+az account set --subscription <your-subscription-id>
 ```
 
 Install Python dependencies for the sync pipeline:
@@ -80,11 +80,11 @@ Creates two Service Principals:
 
 | SP | Application ID | Purpose |
 |---|---|---|
-| `sp-databricks-primary` | `10e9e2b8-9060-4e80-bfe0-cc47cd9a6b08` | Primary workspace automation |
-| `sp-databricks-secondary` | `e63424df-5547-4012-a07e-ef2e99f8d956` | Secondary workspace automation |
+| `sp-databricks-primary` | `<primary-sp-client-id>` | Primary workspace automation |
+| `sp-databricks-secondary` | `<secondary-sp-client-id>` | Secondary workspace automation |
 
 Both SPs are assigned `Contributor` on the subscription and `account_admin` in the Databricks account.
-SP secrets expire **2028-03-22**. Rotate before that date.
+SP secrets expire after the configured duration. Rotate before that date using `make prerequisites-rotate`.
 
 ### Step 3 — Configure environment variables
 
@@ -102,21 +102,21 @@ Key values required in `.env`:
 
 ```bash
 # Workspace endpoints
-PRIMARY_WORKSPACE_URL=https://adb-7405617632677144.4.azuredatabricks.net
-SECONDARY_WORKSPACE_URL=https://adb-7405614226863773.13.azuredatabricks.net
+PRIMARY_WORKSPACE_URL=https://<primary-workspace-url>
+SECONDARY_WORKSPACE_URL=https://<secondary-workspace-url>
 
 # Primary SP
-PRIMARY_SP_CLIENT_ID=10e9e2b8-9060-4e80-bfe0-cc47cd9a6b08
-PRIMARY_SP_CLIENT_SECRET=<primary-sp-secret>
+PRIMARY_SP_CLIENT_ID=<primary-sp-client-id>
+PRIMARY_SP_CLIENT_SECRET=<primary-sp-client-secret>
 PRIMARY_TENANT_ID=<your-tenant-id>
 
 # Secondary SP
-SECONDARY_SP_CLIENT_ID=e63424df-5547-4012-a07e-ef2e99f8d956
-SECONDARY_SP_CLIENT_SECRET=<secondary-sp-secret>
+SECONDARY_SP_CLIENT_ID=<secondary-sp-client-id>
+SECONDARY_SP_CLIENT_SECRET=<secondary-sp-client-secret>
 SECONDARY_TENANT_ID=<your-tenant-id>
 
 # Azure
-AZURE_SUBSCRIPTION_ID=03a3583d-2be9-4817-8891-9c20cce17316
+AZURE_SUBSCRIPTION_ID=<your-subscription-id>
 PRIMARY_RESOURCE_GROUP=rg-databricks-ci-primary
 SECONDARY_RESOURCE_GROUP=rg-databricks-si-secondary
 
@@ -125,13 +125,13 @@ PRIMARY_ADLS_ACCOUNT=adlscilake01
 SECONDARY_ADLS_ACCOUNT=adlssilake01
 
 # Terraform state vars (also used by Makefile for TF_VAR_*)
-ARM_SUBSCRIPTION_ID=03a3583d-2be9-4817-8891-9c20cce17316
+ARM_SUBSCRIPTION_ID=<your-subscription-id>
 ARM_TENANT_ID=<your-tenant-id>
 DATABRICKS_ACCOUNT_ID=<your-databricks-account-id>
-TF_VAR_sp_client_id=10e9e2b8-9060-4e80-bfe0-cc47cd9a6b08
-TF_VAR_sp_client_secret=<primary-sp-secret>
-TF_VAR_secondary_sp_client_id=e63424df-5547-4012-a07e-ef2e99f8d956
-TF_VAR_secondary_sp_client_secret=<secondary-sp-secret>
+TF_VAR_sp_client_id=<primary-sp-client-id>
+TF_VAR_sp_client_secret=<primary-sp-client-secret>
+TF_VAR_secondary_sp_client_id=<secondary-sp-client-id>
+TF_VAR_secondary_sp_client_secret=<secondary-sp-client-secret>
 ```
 
 ### Step 4 — Deploy primary workspace (Central India)
@@ -310,7 +310,7 @@ make destroy-shared CONFIRM=yes
 2. In `terraform/config/secondary.tfvars`, set `is_active = true`.
 3. Run `make deploy-secondary` to provision the SQL warehouse and scale up resources.
 4. Update DNS / Azure Front Door to route traffic to secondary workspace URL:
-   `https://adb-7405614226863773.13.azuredatabricks.net`
+   `https://<secondary-workspace-url>`
 5. Notify users of new workspace URL.
 
 ### Failback (Secondary → Primary)
@@ -320,7 +320,7 @@ make destroy-shared CONFIRM=yes
 3. Set `is_active = false` in secondary.tfvars, re-run `make deploy-secondary`.
 4. Set `is_active = true` in primary.tfvars (should already be true), run `make deploy-primary`.
 5. Revert DNS / Front Door to primary workspace URL:
-   `https://adb-7405617632677144.4.azuredatabricks.net`
+   `https://<primary-workspace-url>`
 
 ### Post-failover: provision SQL warehouse in South India
 
@@ -346,34 +346,41 @@ make deploy-secondary
 
 ## Resource IDs Reference
 
+After deployment, retrieve actual resource IDs from Terraform outputs:
+
+```bash
+make output-primary
+make output-secondary
+```
+
 ### Primary (Central India)
 
 ```
-Workspace URL:       https://adb-7405617632677144.4.azuredatabricks.net
-Workspace ARM ID:    /subscriptions/03a3583d-2be9-4817-8891-9c20cce17316/resourceGroups/rg-databricks-ci-primary/providers/Microsoft.Databricks/workspaces/adb-centralindia-primary
+Workspace URL:       https://<primary-workspace-url>
+Workspace ARM ID:    /subscriptions/<your-subscription-id>/resourceGroups/rg-databricks-ci-primary/providers/Microsoft.Databricks/workspaces/adb-centralindia-primary
 Resource Group:      rg-databricks-ci-primary
 ADLS Account:        adlscilake01
 Key Vault:           kv-ci-pri-01
-  Key Vault ID:      /subscriptions/03a3583d-2be9-4817-8891-9c20cce17316/resourceGroups/rg-databricks-ci-primary/providers/Microsoft.KeyVault/vaults/kv-ci-pri-01
-Metastore ID:        17ee53a4-2f5b-4601-85a6-291f0e99106a
-SQL Warehouse ID:    1e0591d3779a8b13
-Instance Pool ID:    0323-024447-poked135-pool-bbh4k123
-Access Connector:    /subscriptions/03a3583d-2be9-4817-8891-9c20cce17316/resourceGroups/rg-databricks-ci-primary/providers/Microsoft.Databricks/accessConnectors/adb-centralindia-connector
-Managed Identity ID: e8716af7-9b4a-4eff-b072-e8ad28ee3918
+  Key Vault ID:      /subscriptions/<your-subscription-id>/resourceGroups/rg-databricks-ci-primary/providers/Microsoft.KeyVault/vaults/kv-ci-pri-01
+Metastore ID:        <primary-metastore-id>
+SQL Warehouse ID:    <primary-sql-warehouse-id>
+Instance Pool ID:    <primary-instance-pool-id>
+Access Connector:    /subscriptions/<your-subscription-id>/resourceGroups/rg-databricks-ci-primary/providers/Microsoft.Databricks/accessConnectors/adb-centralindia-connector
+Managed Identity ID: <primary-managed-identity-id>
 ```
 
 ### Secondary (South India)
 
 ```
-Workspace URL:       https://adb-7405614226863773.13.azuredatabricks.net
-Workspace ARM ID:    /subscriptions/03a3583d-2be9-4817-8891-9c20cce17316/resourceGroups/rg-databricks-si-secondary/providers/Microsoft.Databricks/workspaces/adb-southindia-secondary
+Workspace URL:       https://<secondary-workspace-url>
+Workspace ARM ID:    /subscriptions/<your-subscription-id>/resourceGroups/rg-databricks-si-secondary/providers/Microsoft.Databricks/workspaces/adb-southindia-secondary
 Resource Group:      rg-databricks-si-secondary
 ADLS Account:        adlssilake01
 Key Vault:           kv-si-sec-01
-  Key Vault ID:      /subscriptions/03a3583d-2be9-4817-8891-9c20cce17316/resourceGroups/rg-databricks-si-secondary/providers/Microsoft.KeyVault/vaults/kv-si-sec-01
-Metastore ID:        1a65214e-582b-4050-99be-07be61f0014e
+  Key Vault ID:      /subscriptions/<your-subscription-id>/resourceGroups/rg-databricks-si-secondary/providers/Microsoft.KeyVault/vaults/kv-si-sec-01
+Metastore ID:        <secondary-metastore-id>
 SQL Warehouse ID:    (none — skipped, see South India constraints)
-Instance Pool ID:    0323-054339-rebut151-pool-zcfzluxn
-Access Connector:    /subscriptions/03a3583d-2be9-4817-8891-9c20cce17316/resourceGroups/rg-databricks-si-secondary/providers/Microsoft.Databricks/accessConnectors/adb-southindia-connector
-Managed Identity ID: 52c442c8-80b9-4887-972b-5eb314279246
+Instance Pool ID:    <secondary-instance-pool-id>
+Access Connector:    /subscriptions/<your-subscription-id>/resourceGroups/rg-databricks-si-secondary/providers/Microsoft.Databricks/accessConnectors/adb-southindia-connector
+Managed Identity ID: <secondary-managed-identity-id>
 ```

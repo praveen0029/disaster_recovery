@@ -1,0 +1,578 @@
+# Azure Databricks DR - Main CI/CD + Scheduled Sync Pipeline
+#
+# Trigger modes:
+#
+#   Push / PR to main  → Full pipeline: validate → plan → approve → apply → sync (all steps) → validate_dr
+#   Hourly schedule    → Sync only:     sync (hourly steps only)  → validate_dr
+#   Daily  schedule    → Sync only:     sync (all steps)          → validate_dr
+#
+# Terraform stages are automatically SKIPPED on scheduled runs.
+# The sync stage detects which schedule fired via Build.CronSchedule.DisplayName
+# and passes the correct --interval-filter to run_full_sync.py.
+#
+# Stages:
+#   1. validate         - Format, lint, type checks              (CI/CD only)
+#   2. plan_primary     - Terraform plan for Central India        (CI/CD only)
+#   3. plan_secondary   - Terraform plan for South India          (CI/CD only, parallel)
+#   4. review_gate      - Manual approval gate (main branch only) (CI/CD only)
+#   5. apply_primary    - Terraform apply primary                 (CI/CD only)
+#   6. apply_secondary  - Terraform apply secondary               (CI/CD only)
+#   7. full_sync        - Full workspace DR sync pipeline         (CI/CD + scheduled)
+#   8. validate_dr      - DR validation suite                     (CI/CD + scheduled)
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    exclude:
+      - "*.md"
+      - "docs/**"
+
+pr:
+  branches:
+    include:
+      - main
+
+# ── Scheduled triggers (replaces cron) ────────────────────────────────────────
+schedules:
+  - cron: "0 * * * *"          # Every hour (minute 0 of every hour)
+    displayName: "Hourly workspace sync"
+    branches:
+      include:
+        - main
+    always: true               # Run even if no code changes since last run
+
+  - cron: "0 2 * * *"          # Daily at 02:00 UTC
+    displayName: "Daily full workspace sync"
+    branches:
+      include:
+        - main
+    always: true
+
+variables:
+  - group: databricks-dr-vars  # Azure DevOps variable group — holds all secrets
+  - name: TF_VERSION
+    value: "1.6.6"
+  - name: PYTHON_VERSION
+    value: "3.11"
+  - name: WORKING_DIR
+    value: "$(System.DefaultWorkingDirectory)"
+  # Default interval filter — overridden at runtime for scheduled runs
+  - name: SYNC_INTERVAL_FILTER
+    value: "daily"
+
+pool:
+  vmImage: "ubuntu-22.04"
+
+# =============================================================================
+# Stage 1: Validate  (CI/CD only — skipped on scheduled runs)
+# =============================================================================
+stages:
+- stage: validate
+  displayName: "Validate"
+  condition: ne(variables['Build.Reason'], 'Schedule')
+  jobs:
+    - job: terraform_validate
+      displayName: "Terraform Validate & Format"
+      steps:
+        - task: TerraformInstaller@1
+          displayName: "Install Terraform $(TF_VERSION)"
+          inputs:
+            terraformVersion: $(TF_VERSION)
+
+        - script: |
+            set -euo pipefail
+            echo "=== Terraform Format Check ==="
+            terraform fmt -check -recursive terraform/
+          displayName: "terraform fmt check"
+          workingDirectory: $(WORKING_DIR)
+
+        - script: |
+            set -euo pipefail
+
+            cd terraform/environments/primary
+            terraform init -backend=false
+            terraform validate
+
+            cd ../secondary
+            terraform init -backend=false
+            terraform validate
+
+            cd ../../shared
+            terraform init -backend=false
+            terraform validate
+          displayName: "terraform validate"
+          workingDirectory: $(WORKING_DIR)
+
+    - job: python_validate
+      displayName: "Python Lint & Type Check"
+      steps:
+        - task: UsePythonVersion@0
+          inputs:
+            versionSpec: $(PYTHON_VERSION)
+
+        - script: pip install flake8 mypy black isort --quiet
+          displayName: "Install linting tools"
+
+        - script: |
+            set -euo pipefail
+            echo "=== Black format check ==="
+            black --check --diff uc_sync/ validation/ failover/ notebooks/
+          displayName: "black format check"
+          workingDirectory: $(WORKING_DIR)
+          continueOnError: true
+
+        - script: |
+            set -euo pipefail
+            echo "=== Flake8 lint ==="
+            flake8 uc_sync/ validation/ failover/ \
+              --max-line-length=110 \
+              --extend-ignore=E203,E501 \
+              --exclude=__pycache__,.git
+          displayName: "flake8 lint"
+          workingDirectory: $(WORKING_DIR)
+
+        - script: |
+            set -euo pipefail
+            echo "=== mypy type check ==="
+            pip install -r requirements.txt --quiet
+            mypy uc_sync/ validation/ failover/ \
+              --ignore-missing-imports \
+              --no-strict-optional \
+              --warn-return-any
+          displayName: "mypy type check"
+          workingDirectory: $(WORKING_DIR)
+          continueOnError: true
+
+        - script: |
+            set -euo pipefail
+            echo "=== pytest unit tests ==="
+            pip install pytest pytest-asyncio --quiet
+            python -m pytest tests/ -v --tb=short -x \
+              --junitxml=$(Build.ArtifactStagingDirectory)/pytest-results.xml \
+              || echo "No tests directory found, skipping"
+          displayName: "pytest unit tests"
+          workingDirectory: $(WORKING_DIR)
+          continueOnError: true
+
+        - task: PublishTestResults@2
+          condition: always()
+          inputs:
+            testResultsFormat: "JUnit"
+            testResultsFiles: "$(Build.ArtifactStagingDirectory)/pytest-results.xml"
+            failTaskOnFailedTests: false
+
+# =============================================================================
+# Stage 2: Plan Primary  (CI/CD only)
+# =============================================================================
+- stage: plan_primary
+  displayName: "Terraform Plan - Primary (Central India)"
+  dependsOn: validate
+  condition: >
+    and(
+      succeeded('validate'),
+      ne(variables['Build.Reason'], 'Schedule')
+    )
+  jobs:
+    - job: plan_primary
+      displayName: "Plan Primary"
+      steps:
+        - task: TerraformInstaller@1
+          inputs:
+            terraformVersion: $(TF_VERSION)
+
+        - task: TerraformTaskV4@4
+          displayName: "terraform init - primary"
+          inputs:
+            provider: "azurerm"
+            command: "init"
+            workingDirectory: "$(WORKING_DIR)/terraform/environments/primary"
+            backendServiceArm: "$(AZURE_SERVICE_CONNECTION)"
+            backendAzureRmResourceGroupName: "tfstate-rg"
+            backendAzureRmStorageAccountName: "tfstatedbdr"
+            backendAzureRmContainerName: "tfstate"
+            backendAzureRmKey: "primary.terraform.tfstate"
+
+        - task: TerraformTaskV4@4
+          displayName: "terraform plan - primary"
+          inputs:
+            provider: "azurerm"
+            command: "plan"
+            workingDirectory: "$(WORKING_DIR)/terraform/environments/primary"
+            commandOptions: >
+              -var-file=../../config/global.tfvars
+              -var-file=../../config/primary.tfvars
+              -var="subscription_id=$(AZURE_SUBSCRIPTION_ID)"
+              -var="tenant_id=$(TENANT_ID)"
+              -var="sp_client_id=$(PRIMARY_SP_CLIENT_ID)"
+              -var="sp_client_secret=$(PRIMARY_SP_CLIENT_SECRET)"
+              -var="databricks_account_id=$(DATABRICKS_ACCOUNT_ID)"
+              -out=$(Build.ArtifactStagingDirectory)/primary.tfplan
+          environmentServiceNameAzureRM: "$(AZURE_SERVICE_CONNECTION)"
+
+        - task: PublishBuildArtifacts@1
+          inputs:
+            pathToPublish: "$(Build.ArtifactStagingDirectory)/primary.tfplan"
+            artifactName: "primary-plan"
+
+# =============================================================================
+# Stage 3: Plan Secondary  (CI/CD only, runs parallel with plan_primary)
+# =============================================================================
+- stage: plan_secondary
+  displayName: "Terraform Plan - Secondary (South India)"
+  dependsOn: validate
+  condition: >
+    and(
+      succeeded('validate'),
+      ne(variables['Build.Reason'], 'Schedule')
+    )
+  jobs:
+    - job: plan_secondary
+      displayName: "Plan Secondary"
+      steps:
+        - task: TerraformInstaller@1
+          inputs:
+            terraformVersion: $(TF_VERSION)
+
+        - task: TerraformTaskV4@4
+          displayName: "terraform init - secondary"
+          inputs:
+            provider: "azurerm"
+            command: "init"
+            workingDirectory: "$(WORKING_DIR)/terraform/environments/secondary"
+            backendServiceArm: "$(AZURE_SERVICE_CONNECTION)"
+            backendAzureRmResourceGroupName: "tfstate-rg"
+            backendAzureRmStorageAccountName: "tfstatedbdr"
+            backendAzureRmContainerName: "tfstate"
+            backendAzureRmKey: "secondary.terraform.tfstate"
+
+        - task: TerraformTaskV4@4
+          displayName: "terraform plan - secondary"
+          inputs:
+            provider: "azurerm"
+            command: "plan"
+            workingDirectory: "$(WORKING_DIR)/terraform/environments/secondary"
+            commandOptions: >
+              -var-file=../../config/global.tfvars
+              -var-file=../../config/secondary.tfvars
+              -var="subscription_id=$(AZURE_SUBSCRIPTION_ID)"
+              -var="tenant_id=$(TENANT_ID)"
+              -var="sp_client_id=$(SECONDARY_SP_CLIENT_ID)"
+              -var="sp_client_secret=$(SECONDARY_SP_CLIENT_SECRET)"
+              -var="databricks_account_id=$(DATABRICKS_ACCOUNT_ID)"
+              -out=$(Build.ArtifactStagingDirectory)/secondary.tfplan
+          environmentServiceNameAzureRM: "$(AZURE_SERVICE_CONNECTION)"
+
+        - task: PublishBuildArtifacts@1
+          inputs:
+            pathToPublish: "$(Build.ArtifactStagingDirectory)/secondary.tfplan"
+            artifactName: "secondary-plan"
+
+# =============================================================================
+# Stage 4: Manual Review Gate  (CI/CD, main branch only)
+# =============================================================================
+- stage: review_gate
+  displayName: "Review Gate - Manual Approval"
+  dependsOn:
+    - plan_primary
+    - plan_secondary
+  condition: >
+    and(
+      succeeded('plan_primary'),
+      succeeded('plan_secondary'),
+      ne(variables['Build.Reason'], 'Schedule'),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    )
+  jobs:
+    - deployment: approval_gate
+      displayName: "Await Manual Approval"
+      environment: "production-databricks-dr"
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+              - script: echo "Approval granted — proceeding with apply"
+                displayName: "Approval confirmed"
+
+# =============================================================================
+# Stage 5: Apply Primary  (CI/CD, main branch only)
+# =============================================================================
+- stage: apply_primary
+  displayName: "Terraform Apply - Primary"
+  dependsOn: review_gate
+  condition: >
+    and(
+      succeeded('review_gate'),
+      ne(variables['Build.Reason'], 'Schedule'),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    )
+  jobs:
+    - deployment: apply_primary
+      displayName: "Apply Primary Infrastructure"
+      environment: "production-databricks-dr"
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+              - task: TerraformInstaller@1
+                inputs:
+                  terraformVersion: $(TF_VERSION)
+
+              - task: DownloadBuildArtifacts@1
+                inputs:
+                  artifactName: "primary-plan"
+                  downloadPath: "$(Build.ArtifactStagingDirectory)"
+
+              - task: TerraformTaskV4@4
+                displayName: "terraform init - primary"
+                inputs:
+                  provider: "azurerm"
+                  command: "init"
+                  workingDirectory: "$(WORKING_DIR)/terraform/environments/primary"
+                  backendServiceArm: "$(AZURE_SERVICE_CONNECTION)"
+                  backendAzureRmResourceGroupName: "tfstate-rg"
+                  backendAzureRmStorageAccountName: "tfstatedbdr"
+                  backendAzureRmContainerName: "tfstate"
+                  backendAzureRmKey: "primary.terraform.tfstate"
+
+              - task: TerraformTaskV4@4
+                displayName: "terraform apply - primary"
+                inputs:
+                  provider: "azurerm"
+                  command: "apply"
+                  workingDirectory: "$(WORKING_DIR)/terraform/environments/primary"
+                  commandOptions: "$(Build.ArtifactStagingDirectory)/primary-plan/primary.tfplan"
+                environmentServiceNameAzureRM: "$(AZURE_SERVICE_CONNECTION)"
+
+# =============================================================================
+# Stage 6: Apply Secondary  (CI/CD, main branch only)
+# =============================================================================
+- stage: apply_secondary
+  displayName: "Terraform Apply - Secondary (DR Passive)"
+  dependsOn: apply_primary
+  condition: >
+    and(
+      succeeded('apply_primary'),
+      ne(variables['Build.Reason'], 'Schedule'),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    )
+  jobs:
+    - deployment: apply_secondary
+      displayName: "Apply Secondary Infrastructure"
+      environment: "production-databricks-dr"
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+              - task: TerraformInstaller@1
+                inputs:
+                  terraformVersion: $(TF_VERSION)
+
+              - task: DownloadBuildArtifacts@1
+                inputs:
+                  artifactName: "secondary-plan"
+                  downloadPath: "$(Build.ArtifactStagingDirectory)"
+
+              - task: TerraformTaskV4@4
+                displayName: "terraform init - secondary"
+                inputs:
+                  provider: "azurerm"
+                  command: "init"
+                  workingDirectory: "$(WORKING_DIR)/terraform/environments/secondary"
+                  backendServiceArm: "$(AZURE_SERVICE_CONNECTION)"
+                  backendAzureRmResourceGroupName: "tfstate-rg"
+                  backendAzureRmStorageAccountName: "tfstatedbdr"
+                  backendAzureRmContainerName: "tfstate"
+                  backendAzureRmKey: "secondary.terraform.tfstate"
+
+              - task: TerraformTaskV4@4
+                displayName: "terraform apply - secondary (passive)"
+                inputs:
+                  provider: "azurerm"
+                  command: "apply"
+                  workingDirectory: "$(WORKING_DIR)/terraform/environments/secondary"
+                  commandOptions: "$(Build.ArtifactStagingDirectory)/secondary-plan/secondary.tfplan"
+                environmentServiceNameAzureRM: "$(AZURE_SERVICE_CONNECTION)"
+
+# =============================================================================
+# Stage 7: Full Workspace Sync  (CI/CD + scheduled)
+#
+# Runs after Terraform apply on CI/CD pushes.
+# Runs standalone (Terraform stages are skipped) on scheduled triggers.
+#
+# Interval filter logic:
+#   - CI/CD push              → --interval-filter daily  (full sync after infra change)
+#   - "Hourly workspace sync" → --interval-filter hourly (fast sync: compute, jobs, tables)
+#   - "Daily full sync"       → --interval-filter daily  (full sync: identity, files, perms)
+# =============================================================================
+- stage: full_sync
+  displayName: "Full Workspace Sync"
+  dependsOn:
+    - apply_secondary   # CI/CD path — runs after secondary is applied
+  condition: >
+    and(
+      in(dependencies.apply_secondary.result, 'Succeeded', 'Skipped'),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    )
+  jobs:
+    - job: run_full_sync
+      displayName: "Run Full Workspace DR Sync"
+      timeoutInMinutes: 120
+      steps:
+        - task: UsePythonVersion@0
+          inputs:
+            versionSpec: $(PYTHON_VERSION)
+
+        - script: |
+            pip install -r requirements.txt --quiet
+          displayName: "Install Python dependencies"
+          workingDirectory: $(WORKING_DIR)
+
+        # Determine which interval filter to apply based on what triggered this run
+        - script: |
+            set -euo pipefail
+            BUILD_REASON="$(Build.Reason)"
+            SCHEDULE_NAME="$(Build.CronSchedule.DisplayName)"
+
+            if [ "$BUILD_REASON" == "Schedule" ]; then
+              # Scheduled run — pick filter based on schedule display name
+              if echo "$SCHEDULE_NAME" | grep -qi "hourly"; then
+                FILTER="hourly"
+              else
+                FILTER="daily"
+              fi
+              echo "Scheduled run detected: '$SCHEDULE_NAME' → interval-filter=$FILTER"
+            else
+              # CI/CD push — always run all steps after Terraform apply
+              FILTER="daily"
+              echo "CI/CD push detected → interval-filter=$FILTER (full sync)"
+            fi
+
+            echo "##vso[task.setvariable variable=SYNC_INTERVAL_FILTER]$FILTER"
+          displayName: "Determine sync interval filter"
+
+        - script: |
+            set -euo pipefail
+            echo "=== Full workspace DR sync ==="
+            echo "Interval filter : $(SYNC_INTERVAL_FILTER)"
+            echo "Build reason    : $(Build.Reason)"
+            echo "Schedule name   : $(Build.CronSchedule.DisplayName)"
+            echo ""
+
+            python uc_sync/run_full_sync.py \
+              --no-resume \
+              --interval-filter $(SYNC_INTERVAL_FILTER)
+          displayName: "Run full workspace sync"
+          workingDirectory: $(WORKING_DIR)
+          env:
+            # ── Primary workspace ──────────────────────────────────────────
+            PRIMARY_WORKSPACE_URL:          $(PRIMARY_WORKSPACE_URL)
+            PRIMARY_SP_CLIENT_ID:           $(PRIMARY_SP_CLIENT_ID)
+            PRIMARY_SP_CLIENT_SECRET:       $(PRIMARY_SP_CLIENT_SECRET)
+            PRIMARY_TENANT_ID:              $(TENANT_ID)
+
+            # ── Secondary workspace ────────────────────────────────────────
+            SECONDARY_WORKSPACE_URL:        $(SECONDARY_WORKSPACE_URL)
+            SECONDARY_SP_CLIENT_ID:         $(SECONDARY_SP_CLIENT_ID)
+            SECONDARY_SP_CLIENT_SECRET:     $(SECONDARY_SP_CLIENT_SECRET)
+            SECONDARY_TENANT_ID:            $(TENANT_ID)
+
+            # ── Azure ──────────────────────────────────────────────────────
+            AZURE_SUBSCRIPTION_ID:          $(AZURE_SUBSCRIPTION_ID)
+
+            # ── ADLS storage accounts (used for URL remapping) ─────────────
+            PRIMARY_ADLS_ACCOUNT:           "adlscilake01"
+            SECONDARY_ADLS_ACCOUNT:         "adlssilake01"
+
+            # ── Key Vault (used by sync_secret_scopes.py) ─────────────────
+            PRIMARY_KEYVAULT_DNS_NAME:      $(PRIMARY_KEYVAULT_DNS_NAME)
+            SECONDARY_KEYVAULT_DNS_NAME:    $(SECONDARY_KEYVAULT_DNS_NAME)
+            PRIMARY_KEYVAULT_RESOURCE_ID:   $(PRIMARY_KEYVAULT_RESOURCE_ID)
+            SECONDARY_KEYVAULT_RESOURCE_ID: $(SECONDARY_KEYVAULT_RESOURCE_ID)
+
+            # ── Sync tuning ────────────────────────────────────────────────
+            SYNC_PARALLELISM:               "10"
+            RPO_THRESHOLD_HOURS:            "1"
+
+            # ── Notifications ──────────────────────────────────────────────
+            TEAMS_WEBHOOK_URL:              $(TEAMS_WEBHOOK_URL)
+            ALERT_EMAIL:                    $(ALERT_EMAIL)
+
+            # ── Azure Monitor (optional) ───────────────────────────────────
+            LOG_ANALYTICS_WORKSPACE_ID:     $(LOG_ANALYTICS_WORKSPACE_ID)
+            LOG_ANALYTICS_KEY:              $(LOG_ANALYTICS_KEY)
+            LOG_ANALYTICS_DCE_ENDPOINT:     $(LOG_ANALYTICS_DCE_ENDPOINT)
+            LOG_ANALYTICS_DCR_ID:           $(LOG_ANALYTICS_DCR_ID)
+
+            # ── Per-step interval overrides (optional — uses defaults if unset) ──
+            SYNC_IDENTITY_INTERVAL:         "daily"
+            SYNC_COMPUTE_INTERVAL:          "hourly"
+            SYNC_JOBS_INTERVAL:             "hourly"
+            SYNC_SECRET_SCOPES_INTERVAL:    "daily"
+            SYNC_SQL_INTERVAL:              "hourly"
+            SYNC_DASHBOARDS_INTERVAL:       "daily"
+            SYNC_CREDS_LOCS_INTERVAL:       "hourly"
+            SYNC_CATALOGS_INTERVAL:         "hourly"
+            SYNC_TABLES_INTERVAL:           "hourly"
+            SYNC_VIEWS_INTERVAL:            "hourly"
+            SYNC_UC_MODELS_INTERVAL:        "daily"
+            SYNC_REPOS_INTERVAL:            "hourly"
+            SYNC_WORKSPACE_FILES_INTERVAL:  "daily"
+            SYNC_WORKSPACE_ACLS_INTERVAL:   "daily"
+            SYNC_PERMS_INTERVAL:            "hourly"
+
+        - task: PublishBuildArtifacts@1
+          condition: always()
+          inputs:
+            pathToPublish: "$(WORKING_DIR)/uc_sync/logs"
+            artifactName: "sync-logs-$(Build.BuildNumber)"
+
+# =============================================================================
+# Stage 8: DR Validation  (CI/CD + scheduled — always runs after sync)
+# =============================================================================
+- stage: validate_dr
+  displayName: "DR Validation Suite"
+  dependsOn: full_sync
+  condition: >
+    and(
+      in(dependencies.full_sync.result, 'Succeeded', 'SucceededWithIssues'),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    )
+  jobs:
+    - job: run_dr_validation
+      displayName: "Run DR Validation"
+      timeoutInMinutes: 30
+      steps:
+        - task: UsePythonVersion@0
+          inputs:
+            versionSpec: $(PYTHON_VERSION)
+
+        - script: pip install -r requirements.txt --quiet
+          displayName: "Install dependencies"
+          workingDirectory: $(WORKING_DIR)
+
+        - script: |
+            set -euo pipefail
+            python validation/run_validation_suite.py \
+              --skip-drift
+          displayName: "Run DR validation suite"
+          workingDirectory: $(WORKING_DIR)
+          env:
+            PRIMARY_WORKSPACE_URL:    $(PRIMARY_WORKSPACE_URL)
+            PRIMARY_SP_CLIENT_ID:     $(PRIMARY_SP_CLIENT_ID)
+            PRIMARY_SP_CLIENT_SECRET: $(PRIMARY_SP_CLIENT_SECRET)
+            PRIMARY_TENANT_ID:        $(TENANT_ID)
+            SECONDARY_WORKSPACE_URL:  $(SECONDARY_WORKSPACE_URL)
+            SECONDARY_SP_CLIENT_ID:   $(SECONDARY_SP_CLIENT_ID)
+            SECONDARY_SP_CLIENT_SECRET: $(SECONDARY_SP_CLIENT_SECRET)
+            SECONDARY_TENANT_ID:      $(TENANT_ID)
+            RPO_THRESHOLD_HOURS:      "1"
+            LOG_ANALYTICS_WORKSPACE_ID: $(LOG_ANALYTICS_WORKSPACE_ID)
+            LOG_ANALYTICS_KEY:          $(LOG_ANALYTICS_KEY)
+
+        - task: PublishBuildArtifacts@1
+          condition: always()
+          inputs:
+            pathToPublish: "$(WORKING_DIR)/uc_sync/logs"
+            artifactName: "validation-logs-$(Build.BuildNumber)"

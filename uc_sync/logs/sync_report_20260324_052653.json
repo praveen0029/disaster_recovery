@@ -1,0 +1,124 @@
+{
+  "correlation_id": "159ff2b7-e745-4538-9a2a-ea4ce50af8b9",
+  "interval_filter": "all",
+  "start_time": "2026-03-24T05:24:57.011668+00:00",
+  "end_time": "2026-03-24T05:26:53.324762+00:00",
+  "total_duration_seconds": 116.31,
+  "steps_executed": [
+    "sync_catalogs_schemas",
+    "sync_tables",
+    "sync_views",
+    "sync_uc_models",
+    "sync_repos",
+    "sync_workspace_files",
+    "sync_workspace_acls",
+    "sync_perms"
+  ],
+  "step_results": {
+    "sync_catalogs_schemas": {
+      "component": "catalogs_schemas",
+      "catalogs_created": 2,
+      "catalogs_skipped": 3,
+      "catalogs_failed": 1,
+      "schemas_created": 2,
+      "schemas_skipped": 8,
+      "schemas_failed": 0,
+      "success": false,
+      "errors": [
+        "Failed to sync catalog 'bronze_primary': Metastore storage root URL does not exist. Default Storage is enabled in your account. You can use the UI to create a new catalog using Default Storage, or please provide a storage location for the catalog (for example 'CREATE CATALOG myCatalog MANAGED LOCATION '<location-path>')."
+      ],
+      "duration_seconds": 29.53,
+      "status": "partial_failure"
+    },
+    "sync_tables": {
+      "component": "sync_tables",
+      "total": 3,
+      "succeeded": 3,
+      "failed": 0,
+      "skipped": 0,
+      "system_rpo_minutes": 0.0,
+      "rpo_violated": false,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 58.62,
+      "status": "success"
+    },
+    "sync_views": {
+      "component": "sync_views",
+      "created": 0,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "success": true,
+      "errors": [],
+      "duration_seconds": 3.3,
+      "status": "success"
+    },
+    "sync_uc_models": {
+      "component": "sync_uc_models",
+      "models_created": 0,
+      "models_skipped": 0,
+      "models_failed": 0,
+      "versions_created": 0,
+      "versions_skipped": 0,
+      "versions_failed": 0,
+      "aliases_synced": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 0.14,
+      "status": "success"
+    },
+    "sync_repos": {
+      "component": "sync_repos",
+      "created": 0,
+      "deleted": 0,
+      "skipped": 0,
+      "failed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 2.65,
+      "status": "success"
+    },
+    "sync_workspace_files": {
+      "component": "sync_workspace_files",
+      "workspace_files": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "mlflow_experiments": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 0.98,
+      "status": "success"
+    },
+    "sync_workspace_acls": {
+      "component": "sync_workspace_acls",
+      "objects_processed": 8,
+      "acls_applied": 11,
+      "acls_failed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 12.39,
+      "status": "success"
+    },
+    "sync_perms": {
+      "component": "sync_perms",
+      "grants_applied": 0,
+      "grants_skipped": 0,
+      "grants_failed": 0,
+      "objects_processed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 8.68,
+      "status": "success"
+    }
+  },
+  "overall_status": "partial_failure"
+}

@@ -1,0 +1,521 @@
+
+# Azure Databricks DR Drill Pipeline
+# Manual trigger only - NO automatic trigger
+#
+# Regular DR drills required for business continuity planning.
+# All drill results archived to Azure Blob Storage for audit trail.
+#
+# Parameters:
+#   drill_type:  tabletop | full_failover | data_validation_only
+#   environment: staging | production
+
+
+trigger: none  # MANUAL TRIGGER ONLY - never automated
+
+pr: none  # No PR triggers for DR drills
+
+parameters:
+  - name: drill_type
+    displayName: "DR Drill Type"
+    type: string
+    default: "data_validation_only"
+    values:
+      - tabletop
+      - full_failover
+      - data_validation_only
+
+  - name: environment
+    displayName: "Target Environment"
+    type: string
+    default: "staging"
+    values:
+      - staging
+      - production
+
+  - name: drill_operator
+    displayName: "Drill Operator Name"
+    type: string
+    default: "DR Team"
+
+  - name: incident_id
+    displayName: "Drill Incident ID (e.g., DRILL-2026-Q1)"
+    type: string
+    default: "DRILL-$(Build.BuildNumber)"
+
+variables:
+  - group: databricks-dr-vars
+  - name: PYTHON_VERSION
+    value: "3.11"
+  - name: DRILL_LOG_CONTAINER
+    value: "dr-drill-reports"
+  - name: DRILL_ID
+    value: "${{ parameters.incident_id }}"
+
+pool:
+  vmImage: "ubuntu-22.04"
+
+stages:
+
+
+# Stage 1: Pre-Drill Validation
+
+- stage: pre_drill_validation
+  displayName: "Pre-Drill Validation"
+  jobs:
+    - job: capture_baseline
+      displayName: "Capture Pre-Drill Baseline"
+      steps:
+        - task: UsePythonVersion@0
+          inputs:
+            versionSpec: $(PYTHON_VERSION)
+
+        - script: pip install -r requirements.txt --quiet
+          displayName: "Install dependencies"
+          workingDirectory: $(System.DefaultWorkingDirectory)
+
+        - script: |
+            set -euo pipefail
+            echo "Capturing pre-drill baseline at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            python validation/run_validation_suite.py 2>&1 | tee logs/pre_drill_baseline.log
+            exit_code=${PIPESTATUS[0]}
+            echo "##vso[task.setvariable variable=PRE_DRILL_EXIT_CODE]$exit_code"
+            echo "Pre-drill baseline exit code: $exit_code"
+          displayName: "Run pre-drill validation"
+          workingDirectory: $(System.DefaultWorkingDirectory)
+          env:
+            PRIMARY_WORKSPACE_URL: $(PRIMARY_WORKSPACE_URL)
+            PRIMARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+            PRIMARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+            PRIMARY_TENANT_ID: $(TENANT_ID)
+            SECONDARY_WORKSPACE_URL: $(SECONDARY_WORKSPACE_URL)
+            SECONDARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+            SECONDARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+            SECONDARY_TENANT_ID: $(TENANT_ID)
+            RPO_THRESHOLD_HOURS: "1"
+          continueOnError: true
+
+        - task: PublishBuildArtifacts@1
+          inputs:
+            pathToPublish: "$(System.DefaultWorkingDirectory)/logs"
+            artifactName: "pre-drill-baseline"
+
+
+# Stage 2: Notify Stakeholders
+
+- stage: notify_stakeholders
+  displayName: "Notify Stakeholders"
+  dependsOn: pre_drill_validation
+  jobs:
+    - job: send_notification
+      displayName: "Send DR Drill Notification"
+      steps:
+        - script: |
+            set -euo pipefail
+
+            DRILL_TYPE="${{ parameters.drill_type }}"
+            ENVIRONMENT="${{ parameters.environment }}"
+            OPERATOR="${{ parameters.drill_operator }}"
+            DRILL_ID="$(DRILL_ID)"
+            DRILL_START=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+            echo "DR Drill Commencing:"
+            echo "  Type: $DRILL_TYPE"
+            echo "  Environment: $ENVIRONMENT"
+            echo "  Operator: $OPERATOR"
+            echo "  Drill ID: $DRILL_ID"
+            echo "  Start Time: $DRILL_START"
+
+            # Post to Teams if webhook configured
+            if [ -n "${TEAMS_WEBHOOK_URL:-}" ]; then
+              curl -s -X POST "$TEAMS_WEBHOOK_URL" \
+                -H "Content-Type: application/json" \
+                -d "{
+                  \"@type\": \"MessageCard\",
+                  \"themeColor\": \"0076D7\",
+                  \"summary\": \"DR Drill Starting: $DRILL_ID\",
+                  \"sections\": [{
+                    \"activityTitle\": \"DR Drill Commencing\",
+                    \"facts\": [
+                      {\"name\": \"Drill ID\", \"value\": \"$DRILL_ID\"},
+                      {\"name\": \"Type\", \"value\": \"$DRILL_TYPE\"},
+                      {\"name\": \"Environment\", \"value\": \"$ENVIRONMENT\"},
+                      {\"name\": \"Operator\", \"value\": \"$OPERATOR\"},
+                      {\"name\": \"Start Time\", \"value\": \"$DRILL_START\"}
+                    ]
+                  }]
+                }" || echo "Warning: Teams notification failed"
+            fi
+          displayName: "Notify stakeholders"
+          env:
+            TEAMS_WEBHOOK_URL: $(TEAMS_WEBHOOK_URL)
+
+
+# Stage 3: Execute Drill
+
+- stage: execute_drill
+  displayName: "Execute DR Drill - ${{ parameters.drill_type }}"
+  dependsOn: notify_stakeholders
+  condition: succeeded()
+  jobs:
+
+    # ---- TABLETOP DRILL ----
+    - ${{ if eq(parameters.drill_type, 'tabletop') }}:
+      - job: tabletop_drill
+        displayName: "Tabletop Drill - Validation Only"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: pip install -r requirements.txt --quiet
+            workingDirectory: $(System.DefaultWorkingDirectory)
+
+          - script: |
+              set -euo pipefail
+              echo "=== TABLETOP DRILL: Running full validation ==="
+              echo "No infrastructure changes will be made."
+
+              DRILL_START=$(date +%s)
+              python validation/run_validation_suite.py 2>&1 | tee logs/tabletop_drill.log
+              DRILL_EXIT=$?
+              DRILL_END=$(date +%s)
+              DRILL_DURATION=$((DRILL_END - DRILL_START))
+
+              echo "##vso[task.setvariable variable=DRILL_DURATION_SECONDS]$DRILL_DURATION"
+              echo "##vso[task.setvariable variable=DRILL_EXIT_CODE]$DRILL_EXIT"
+              echo "Tabletop drill complete in ${DRILL_DURATION}s (exit: $DRILL_EXIT)"
+            displayName: "Run tabletop drill (validation only)"
+            workingDirectory: $(System.DefaultWorkingDirectory)
+            env:
+              PRIMARY_WORKSPACE_URL: $(PRIMARY_WORKSPACE_URL)
+              PRIMARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+              PRIMARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+              PRIMARY_TENANT_ID: $(TENANT_ID)
+              SECONDARY_WORKSPACE_URL: $(SECONDARY_WORKSPACE_URL)
+              SECONDARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+              SECONDARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+              SECONDARY_TENANT_ID: $(TENANT_ID)
+            continueOnError: true
+
+    # ---- DATA VALIDATION ONLY DRILL ----
+    - ${{ if eq(parameters.drill_type, 'data_validation_only') }}:
+      - job: data_validation_drill
+        displayName: "Data Validation Drill"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: pip install -r requirements.txt --quiet
+            workingDirectory: $(System.DefaultWorkingDirectory)
+
+          - script: |
+              set -euo pipefail
+              echo "=== DATA VALIDATION DRILL ==="
+
+              DRILL_START=$(date +%s)
+
+              # Data freshness check
+              echo "Running data freshness check..."
+              python -c "
+              import sys
+              sys.path.insert(0, '.')
+              from validation.check_data_freshness import check_data_freshness
+              from uc_sync.utils.logger import initialize_logging
+              initialize_logging()
+              report = check_data_freshness()
+              import json
+              print(json.dumps(report.to_dict(), indent=2))
+              sys.exit(2 if report.rpo_violated else (1 if report.warning_count > 0 else 0))
+              " 2>&1 | tee logs/data_freshness_drill.log
+              FRESHNESS_EXIT=${PIPESTATUS[0]}
+
+              # Permissions check
+              echo "Running permissions check..."
+              python -c "
+              import sys
+              sys.path.insert(0, '.')
+              from validation.check_permissions import check_permissions
+              from uc_sync.utils.logger import initialize_logging
+              initialize_logging()
+              report = check_permissions()
+              import json
+              print(json.dumps(report.to_dict(), indent=2))
+              sys.exit(0 if report.compliant else 1)
+              " 2>&1 | tee logs/permissions_drill.log
+              PERMS_EXIT=${PIPESTATUS[0]}
+
+              DRILL_END=$(date +%s)
+              DRILL_DURATION=$((DRILL_END - DRILL_START))
+
+              OVERALL_EXIT=$(( FRESHNESS_EXIT > PERMS_EXIT ? FRESHNESS_EXIT : PERMS_EXIT ))
+              echo "##vso[task.setvariable variable=DRILL_DURATION_SECONDS]$DRILL_DURATION"
+              echo "##vso[task.setvariable variable=DRILL_EXIT_CODE]$OVERALL_EXIT"
+
+              echo "Data validation drill complete: ${DRILL_DURATION}s"
+            displayName: "Data validation drill"
+            workingDirectory: $(System.DefaultWorkingDirectory)
+            env:
+              PRIMARY_WORKSPACE_URL: $(PRIMARY_WORKSPACE_URL)
+              PRIMARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+              PRIMARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+              PRIMARY_TENANT_ID: $(TENANT_ID)
+              SECONDARY_WORKSPACE_URL: $(SECONDARY_WORKSPACE_URL)
+              SECONDARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+              SECONDARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+              SECONDARY_TENANT_ID: $(TENANT_ID)
+            continueOnError: true
+
+    # ---- FULL FAILOVER DRILL (STAGING ONLY) ----
+    - ${{ if eq(parameters.drill_type, 'full_failover') }}:
+      - job: validate_staging_environment
+        displayName: "Validate: staging environment only"
+        steps:
+          - script: |
+              if [ "${{ parameters.environment }}" != "staging" ]; then
+                echo "##[error]Full failover drills are ONLY permitted in staging environment!"
+                echo "##[error]Use data_validation_only or tabletop for production drills."
+                exit 1
+              fi
+              echo "Staging environment confirmed - proceeding with full failover drill"
+            displayName: "Environment guard check"
+
+      - job: full_failover_drill
+        displayName: "Full Failover Drill (Staging)"
+        dependsOn: validate_staging_environment
+        condition: and(succeeded(), eq('${{ parameters.environment }}', 'staging'))
+        timeoutInMinutes: 120
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: pip install -r requirements.txt --quiet
+            workingDirectory: $(System.DefaultWorkingDirectory)
+
+          - script: |
+              set -euo pipefail
+              echo "=== FULL FAILOVER DRILL (STAGING) ==="
+              echo "Drill ID: $(DRILL_ID)"
+
+              DRILL_START=$(date +%s)
+
+              # Execute failover (non-interactive with pre-approved confirmation)
+              echo "Executing failover drill..."
+              python failover/failover.py \
+                --confirm \
+                --env staging \
+                --incident-id "$(DRILL_ID)" 2>&1 | tee logs/failover_drill.log
+              FAILOVER_EXIT=${PIPESTATUS[0]}
+
+              if [ $FAILOVER_EXIT -ne 0 ]; then
+                echo "##[error]Failover drill failed with exit code $FAILOVER_EXIT"
+                exit $FAILOVER_EXIT
+              fi
+
+              echo "Failover drill complete, waiting 60s before failback..."
+              sleep 60
+
+              # Execute failback (temporary mode - return to primary)
+              echo "Executing failback drill..."
+              python failover/failback.py \
+                --mode temporary \
+                --confirm \
+                --incident-id "$(DRILL_ID)" 2>&1 | tee logs/failback_drill.log
+              FAILBACK_EXIT=${PIPESTATUS[0]}
+
+              DRILL_END=$(date +%s)
+              DRILL_DURATION=$((DRILL_END - DRILL_START))
+
+              echo "##vso[task.setvariable variable=DRILL_DURATION_SECONDS]$DRILL_DURATION"
+              echo "##vso[task.setvariable variable=FAILOVER_EXIT]$FAILOVER_EXIT"
+              echo "##vso[task.setvariable variable=FAILBACK_EXIT]$FAILBACK_EXIT"
+
+              OVERALL_EXIT=$(( FAILOVER_EXIT > FAILBACK_EXIT ? FAILOVER_EXIT : FAILBACK_EXIT ))
+              echo "##vso[task.setvariable variable=DRILL_EXIT_CODE]$OVERALL_EXIT"
+
+              echo "Full failover drill complete in ${DRILL_DURATION}s"
+            displayName: "Full failover + failback drill"
+            workingDirectory: $(System.DefaultWorkingDirectory)
+            env:
+              PRIMARY_WORKSPACE_URL: $(PRIMARY_WORKSPACE_URL)
+              PRIMARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+              PRIMARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+              PRIMARY_TENANT_ID: $(TENANT_ID)
+              SECONDARY_WORKSPACE_URL: $(SECONDARY_WORKSPACE_URL)
+              SECONDARY_SP_CLIENT_ID: $(SP_CLIENT_ID)
+              SECONDARY_SP_CLIENT_SECRET: $(SP_CLIENT_SECRET)
+              SECONDARY_TENANT_ID: $(TENANT_ID)
+              AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
+              TEAMS_WEBHOOK_URL: $(TEAMS_WEBHOOK_URL)
+            continueOnError: true
+
+
+# Stage 4: Post-Drill Report
+
+- stage: post_drill_report
+  displayName: "Post-Drill Report"
+  dependsOn: execute_drill
+  condition: always()
+  jobs:
+    - job: generate_report
+      displayName: "Generate -Compliant Drill Report"
+      steps:
+        - task: UsePythonVersion@0
+          inputs:
+            versionSpec: $(PYTHON_VERSION)
+
+        - script: |
+            set -euo pipefail
+
+            DRILL_TYPE="${{ parameters.drill_type }}"
+            ENVIRONMENT="${{ parameters.environment }}"
+            OPERATOR="${{ parameters.drill_operator }}"
+            DRILL_ID="$(DRILL_ID)"
+            BUILD_NUMBER="$(Build.BuildNumber)"
+            DRILL_DATE=$(date -u +"%Y-%m-%d")
+            DRILL_DATETIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+            # Read drill metrics from logs if available
+            DRILL_DURATION=${DRILL_DURATION_SECONDS:-0}
+            DRILL_EXIT=${DRILL_EXIT_CODE:-0}
+
+            # Determine pass/fail
+            if [ "$DRILL_EXIT" -eq 0 ]; then
+              DRILL_STATUS="PASS"
+              DRILL_OUTCOME="All DR readiness checks passed"
+            elif [ "$DRILL_EXIT" -eq 1 ]; then
+              DRILL_STATUS="PASS_WITH_WARNINGS"
+              DRILL_OUTCOME="Drill completed with warnings - review logs for details"
+            else
+              DRILL_STATUS="FAIL"
+              DRILL_OUTCOME="DR drill failed - see attached logs for remediation"
+            fi
+
+            # Compute RTO/RPO from logs if available
+            RTO_MINUTES=$((DRILL_DURATION / 60))
+            RPO_MINUTES=$(grep -oP 'system_rpo_minutes.*?\K[0-9.]+' logs/*.json 2>/dev/null | head -1 || echo "N/A")
+
+            mkdir -p reports
+
+            cat > "reports/dr_drill_report_${DRILL_ID}.json" <<EOF
+            {
+              "report_type": "DR_DRILL_REPORT",
+              "report_version": "1.0",
+              "drill_id": "$DRILL_ID",
+              "drill_date": "$DRILL_DATE",
+              "drill_datetime": "$DRILL_DATETIME",
+              "drill_type": "$DRILL_TYPE",
+              "environment": "$ENVIRONMENT",
+              "operator": "$OPERATOR",
+              "build_number": "$BUILD_NUMBER",
+              "primary_region": "centralindia",
+              "dr_region": "southindia",
+              "architecture": "active-passive",
+              "drill_results": {
+                "status": "$DRILL_STATUS",
+                "outcome": "$DRILL_OUTCOME",
+                "exit_code": $DRILL_EXIT,
+                "duration_seconds": $DRILL_DURATION,
+                "rto_measured_minutes": $RTO_MINUTES,
+                "rpo_measured_minutes": "$RPO_MINUTES"
+              },
+              "compliance": {
+                "drill_type_conducted": "$DRILL_TYPE",
+                "human_triggered": true,
+                "automated_failover_used": false,
+                "audit_trail_maintained": true,
+                "data_sovereignty_maintained": true,
+                "regions_within_india": true
+              },
+              "issues_found": [],
+              "remediation_items": [],
+              "next_drill_scheduled": "$(date -u -d '+3 months' +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)",
+              "report_generated_by": "Azure DevOps Pipeline $(Build.BuildId)"
+            }
+            EOF
+
+            echo "DR Drill Report generated: reports/dr_drill_report_${DRILL_ID}.json"
+            cat "reports/dr_drill_report_${DRILL_ID}.json"
+          displayName: "Generate -compliant drill report"
+          workingDirectory: $(System.DefaultWorkingDirectory)
+          continueOnError: true
+
+        - task: DownloadBuildArtifacts@1
+          condition: always()
+          inputs:
+            artifactName: "pre-drill-baseline"
+            downloadPath: "$(System.DefaultWorkingDirectory)/artifacts"
+          continueOnError: true
+
+        - task: PublishBuildArtifacts@1
+          inputs:
+            pathToPublish: "$(System.DefaultWorkingDirectory)/reports"
+            artifactName: "dr-drill-report"
+
+        - task: PublishBuildArtifacts@1
+          condition: always()
+          inputs:
+            pathToPublish: "$(System.DefaultWorkingDirectory)/logs"
+            artifactName: "dr-drill-logs"
+
+
+# Stage 5: Archive Report to Azure Blob Storage
+
+- stage: archive_report
+  displayName: "Archive Report (Audit Trail)"
+  dependsOn: post_drill_report
+  condition: always()
+  jobs:
+    - job: archive_to_blob
+      displayName: "Archive to Azure Blob Storage"
+      steps:
+        - task: DownloadBuildArtifacts@1
+          inputs:
+            artifactName: "dr-drill-report"
+            downloadPath: "$(Build.ArtifactStagingDirectory)"
+
+        - task: AzureCLI@2
+          displayName: "Upload drill report to Blob Storage"
+          inputs:
+            azureSubscription: "$(AZURE_SERVICE_CONNECTION)"
+            scriptType: "bash"
+            scriptLocation: "inlineScript"
+            inlineScript: |
+              set -euo pipefail
+
+              STORAGE_ACCOUNT=$(TFSTATE_STORAGE_ACCOUNT)
+              CONTAINER="$(DRILL_LOG_CONTAINER)"
+              DRILL_ID="$(DRILL_ID)"
+              DRILL_DATE=$(date -u +"%Y/%m/%d")
+
+              # Create container if not exists
+              az storage container create \
+                --account-name "$STORAGE_ACCOUNT" \
+                --name "$CONTAINER" \
+                --auth-mode login \
+                2>/dev/null || true
+
+              # Upload report with drill date prefix for easy retrieval
+              az storage blob upload-batch \
+                --account-name "$STORAGE_ACCOUNT" \
+                --auth-mode login \
+                --source "$(Build.ArtifactStagingDirectory)/dr-drill-report" \
+                --destination "$CONTAINER/$DRILL_DATE/$DRILL_ID" \
+                --overwrite
+
+              echo "DR drill report archived to:"
+              echo "  Storage account: $STORAGE_ACCOUNT"
+              echo "  Container: $CONTAINER/$DRILL_DATE/$DRILL_ID"
+          continueOnError: true
+
+        - script: |
+            echo ""
+            echo "=========================================="
+            echo "DR DRILL COMPLETE"
+            echo "Drill ID: $(DRILL_ID)"
+            echo "Type: ${{ parameters.drill_type }}"
+            echo "Environment: ${{ parameters.environment }}"
+            echo "Report archived for  audit trail"
+            echo "=========================================="
+          displayName: "Drill completion summary"

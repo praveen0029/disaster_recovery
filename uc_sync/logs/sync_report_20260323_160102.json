@@ -1,0 +1,104 @@
+{
+  "correlation_id": "3df3d937-b15b-44c7-aa76-ffa39fde759e",
+  "start_time": "2026-03-23T16:00:23.071934+00:00",
+  "end_time": "2026-03-23T16:01:02.232767+00:00",
+  "total_duration_seconds": 39.16,
+  "steps_executed": [
+    "sync_creds_and_locs",
+    "sync_catalogs_schemas",
+    "sync_tables",
+    "sync_views",
+    "sync_uc_models",
+    "sync_perms"
+  ],
+  "step_results": {
+    "sync_creds_and_locs": {
+      "credentials": {
+        "component": "storage_credentials",
+        "created": 0,
+        "updated": 0,
+        "skipped": 0,
+        "failed": 0,
+        "total": 0,
+        "success": true,
+        "errors": []
+      },
+      "locations": {
+        "component": "external_locations",
+        "created": 0,
+        "updated": 0,
+        "skipped": 0,
+        "failed": 0,
+        "total": 0,
+        "success": true,
+        "errors": []
+      },
+      "success": true,
+      "duration_seconds": 0.25,
+      "status": "success"
+    },
+    "sync_catalogs_schemas": {
+      "component": "catalogs_schemas",
+      "catalogs_created": 0,
+      "catalogs_skipped": 3,
+      "catalogs_failed": 0,
+      "schemas_created": 0,
+      "schemas_skipped": 6,
+      "schemas_failed": 0,
+      "success": true,
+      "errors": [],
+      "duration_seconds": 0.99,
+      "status": "success"
+    },
+    "sync_tables": {
+      "component": "sync_tables",
+      "total": 0,
+      "succeeded": 0,
+      "failed": 0,
+      "skipped": 0,
+      "system_rpo_minutes": 0.0,
+      "rpo_violated": false,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 33.51,
+      "status": "success"
+    },
+    "sync_views": {
+      "component": "sync_views",
+      "created": 0,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "success": true,
+      "errors": [],
+      "duration_seconds": 1.23,
+      "status": "success"
+    },
+    "sync_uc_models": {
+      "component": "sync_uc_models",
+      "models_created": 0,
+      "models_skipped": 0,
+      "models_failed": 0,
+      "versions_created": 0,
+      "versions_skipped": 0,
+      "versions_failed": 0,
+      "aliases_synced": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 0.1,
+      "status": "success"
+    },
+    "sync_perms": {
+      "component": "sync_perms",
+      "grants_applied": 0,
+      "grants_skipped": 0,
+      "grants_failed": 0,
+      "objects_processed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 3.07,
+      "status": "success"
+    }
+  },
+  "overall_status": "success"
+}

@@ -1,0 +1,47 @@
+{
+  "correlation_id": "c48b45d7-e80e-4b9a-b6e1-e52d3ee88705",
+  "interval_filter": "all",
+  "start_time": "2026-03-23T20:16:27.996356+00:00",
+  "end_time": "2026-03-23T20:16:34.857300+00:00",
+  "total_duration_seconds": 6.86,
+  "steps_executed": [
+    "sync_identity",
+    "sync_compute"
+  ],
+  "step_results": {
+    "sync_identity": {
+      "component": "sync_identity",
+      "users": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 2,
+        "failed": 0
+      },
+      "groups": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 3,
+        "failed": 0,
+        "members_added": 0,
+        "members_removed": 1
+      },
+      "service_principals": {
+        "created": 2,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 6.78,
+      "status": "success"
+    },
+    "sync_compute": {
+      "status": "critical_failure",
+      "error": "cannot import name 'CreateCluster' from 'databricks.sdk.service.compute' (C:\\Users\\tanis\\AppData\\Local\\Packages\\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\\LocalCache\\local-packages\\Python311\\site-packages\\databricks\\sdk\\service\\compute.py)",
+      "duration_seconds": 0.08,
+      "success": false
+    }
+  },
+  "overall_status": "critical_failure"
+}

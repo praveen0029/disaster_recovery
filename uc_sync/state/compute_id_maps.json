@@ -1,0 +1,14 @@
+{
+  "instance_pools": {
+    "0323-024447-poked135-pool-bbh4k123": "0323-202147-nor163-pool-y4us9taz"
+  },
+  "cluster_policies": {
+    "0018516C803CF9D4": "001AC65F703B73BE"
+  },
+  "sql_warehouses": {
+    "d3113008b515c237": "ba0f4605a2a1d554"
+  },
+  "clusters": {
+    "0325-144617-82nbkndn": "0325-220336-jrebu4d7"
+  }
+}

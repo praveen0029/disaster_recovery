@@ -1,0 +1,58 @@
+# =============================================================================
+# .gitignore — Databricks DR Infrastructure
+# =============================================================================
+
+# ── Secrets — NEVER commit ────────────────────────────────────────────────────
+.env
+
+# ── Terraform Provider Cache & Plugins ───────────────────────────────────────
+**/.terraform/
+.terraform/
+
+# ── Terraform Lock File ───────────────────────────────────────────────────────
+# Uncomment to commit lock files for reproducible provider versions (recommended)
+# !.terraform.lock.hcl
+
+# ── Terraform State ───────────────────────────────────────────────────────────
+# All tfstate files contain secrets (storage access keys, SP credentials) — never commit.
+*.tfstate
+*.tfstate.backup
+
+# ── Terraform Plan Files ──────────────────────────────────────────────────────
+.tfplan/
+*.tfplan
+
+# ── Terraform Crash Logs ──────────────────────────────────────────────────────
+crash.log
+crash.*.log
+
+# ── Terraform Override Files (local dev only) ─────────────────────────────────
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+logs/*.log
+logs/*.json
+
+# ── OS / Editor ───────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+.claude
+CHANGES.md

@@ -1,0 +1,2 @@
+primary_location_name,secondary_location_name,primary_url,secondary_url,primary_credential_name,secondary_credential_name
+adb_centralindia_primary_7405617632677144,adb_southindia_secondary,abfss://unity-catalog-storage@dbfsadbcentralindiaprima.dfs.core.windows.net/7405617632677144,abfss://unity-catalog-storage@dbfsadbsouthindiaseconda.dfs.core.windows.net/7405614226863773,adb_centralindia_primary_7405617632677144,adb_southindia_secondary

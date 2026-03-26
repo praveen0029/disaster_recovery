@@ -1,0 +1,86 @@
+{
+  "_comment": "DR Permissions Baseline - Expected grants in secondary (DR) workspace",
+  "_last_updated": "2026-03-12",
+  "_instructions": "Update this file after any intentional permissions change in primary workspace. Run sync_perms.py to apply to secondary, then re-run check_permissions.py to confirm compliance.",
+
+  "catalogs": {
+    "bronze": {
+      "data-engineers": ["USE_CATALOG", "CREATE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_CATALOG"]
+    },
+    "silver": {
+      "data-engineers": ["USE_CATALOG", "CREATE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_CATALOG", "CREATE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"]
+    },
+    "gold": {
+      "data-engineers": ["USE_CATALOG", "CREATE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_CATALOG", "CREATE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW", "SELECT"]
+    }
+  },
+
+  "schemas": {
+    "bronze.default": {
+      "data-engineers": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_SCHEMA"]
+    },
+    "bronze.raw": {
+      "data-engineers": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_SCHEMA"]
+    },
+    "silver.default": {
+      "data-engineers": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"]
+    },
+    "silver.conformed": {
+      "data-engineers": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"]
+    },
+    "gold.default": {
+      "data-engineers": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW", "SELECT"]
+    },
+    "gold.marts": {
+      "data-engineers": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW"],
+      "data-analysts": ["USE_SCHEMA", "CREATE_TABLE", "CREATE_VIEW", "SELECT"]
+    }
+  },
+
+  "tables": {
+  },
+
+  "external_locations": {
+    "dr-bronze": {
+      "data-engineers": ["READ_FILES", "WRITE_FILES"],
+      "data-analysts": ["READ_FILES"]
+    },
+    "dr-silver": {
+      "data-engineers": ["READ_FILES", "WRITE_FILES"],
+      "data-analysts": ["READ_FILES", "WRITE_FILES"]
+    },
+    "dr-gold": {
+      "data-engineers": ["READ_FILES", "WRITE_FILES"],
+      "data-analysts": ["READ_FILES", "WRITE_FILES"]
+    }
+  },
+
+  "storage_credentials": {
+    "adb-si-access-connector": {
+      "data-engineers": ["CREATE_EXTERNAL_LOCATION", "READ_FILES", "WRITE_FILES"]
+    }
+  },
+
+  "sql_warehouses": {
+    "analytics-southindia": {
+      "data-engineers": "CAN_MANAGE",
+      "data-analysts": "CAN_USE",
+      "dr-operators": "CAN_MANAGE"
+    }
+  },
+
+  "cluster_policies": {
+    "policy-southindia-standard": {
+      "data-engineers": "CAN_USE",
+      "dr-operators": "CAN_USE"
+    }
+  }
+}

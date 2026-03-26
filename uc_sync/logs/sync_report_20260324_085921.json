@@ -1,0 +1,273 @@
+{
+  "correlation_id": "81229ecf-060b-4ceb-a6cd-4d06ad35f08e",
+  "interval_filter": "all",
+  "start_time": "2026-03-24T08:57:02.773110+00:00",
+  "end_time": "2026-03-24T08:59:21.442019+00:00",
+  "total_duration_seconds": 138.67,
+  "steps_executed": [
+    "sync_identity",
+    "sync_compute",
+    "sync_jobs",
+    "sync_secret_scopes",
+    "sync_sql",
+    "sync_dashboards",
+    "sync_creds_and_locs",
+    "sync_catalogs_schemas",
+    "sync_tables",
+    "sync_views",
+    "sync_uc_models",
+    "sync_repos",
+    "sync_workspace_files",
+    "sync_workspace_acls",
+    "sync_perms"
+  ],
+  "step_results": {
+    "sync_identity": {
+      "component": "sync_identity",
+      "users": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 3,
+        "failed": 0
+      },
+      "groups": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 4,
+        "failed": 0,
+        "members_added": 0,
+        "members_removed": 0
+      },
+      "service_principals": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 2,
+        "failed": 0
+      },
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 4.68,
+      "status": "success"
+    },
+    "sync_compute": {
+      "component": "sync_compute",
+      "instance_pools": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 1,
+        "failed": 0
+      },
+      "cluster_policies": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 1,
+        "failed": 0
+      },
+      "sql_warehouses": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 1,
+        "failed": 0
+      },
+      "clusters": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 3.0,
+      "status": "success"
+    },
+    "sync_jobs": {
+      "component": "sync_jobs",
+      "created": 0,
+      "deleted": 0,
+      "skipped": 5,
+      "failed": 0,
+      "permissions_synced": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 4.65,
+      "status": "success"
+    },
+    "sync_secret_scopes": {
+      "component": "sync_secret_scopes",
+      "scopes_created": 0,
+      "scopes_deleted": 0,
+      "scopes_skipped": 1,
+      "scopes_failed": 0,
+      "acls_synced": 0,
+      "acls_failed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 1.56,
+      "status": "success"
+    },
+    "sync_sql": {
+      "component": "sync_sql",
+      "queries": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "alerts": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "dashboards": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 1.75,
+      "status": "success"
+    },
+    "sync_dashboards": {
+      "component": "sync_dashboards",
+      "created": 1,
+      "deleted": 0,
+      "skipped": 0,
+      "failed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 5.66,
+      "status": "success"
+    },
+    "sync_creds_and_locs": {
+      "credentials": {
+        "component": "storage_credentials",
+        "created": 0,
+        "updated": 0,
+        "skipped": 0,
+        "failed": 0,
+        "total": 0,
+        "success": true,
+        "errors": []
+      },
+      "locations": {
+        "component": "external_locations",
+        "created": 0,
+        "updated": 0,
+        "skipped": 1,
+        "failed": 0,
+        "total": 1,
+        "success": true,
+        "errors": []
+      },
+      "success": true,
+      "duration_seconds": 1.14,
+      "status": "success"
+    },
+    "sync_catalogs_schemas": {
+      "component": "catalogs_schemas",
+      "catalogs_created": 1,
+      "catalogs_skipped": 5,
+      "catalogs_failed": 0,
+      "schemas_created": 1,
+      "schemas_skipped": 11,
+      "schemas_failed": 0,
+      "success": true,
+      "errors": [],
+      "duration_seconds": 15.79,
+      "status": "success"
+    },
+    "sync_tables": {
+      "component": "sync_tables",
+      "total": 3,
+      "succeeded": 3,
+      "failed": 0,
+      "skipped": 0,
+      "system_rpo_minutes": 0.0,
+      "rpo_violated": false,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 63.68,
+      "status": "success"
+    },
+    "sync_views": {
+      "component": "sync_views",
+      "created": 0,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "success": true,
+      "errors": [],
+      "duration_seconds": 7.1,
+      "status": "success"
+    },
+    "sync_uc_models": {
+      "component": "sync_uc_models",
+      "models_created": 0,
+      "models_skipped": 0,
+      "models_failed": 0,
+      "versions_created": 0,
+      "versions_skipped": 0,
+      "versions_failed": 0,
+      "aliases_synced": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 0.48,
+      "status": "success"
+    },
+    "sync_repos": {
+      "component": "sync_repos",
+      "created": 0,
+      "deleted": 0,
+      "skipped": 0,
+      "failed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 1.81,
+      "status": "success"
+    },
+    "sync_workspace_files": {
+      "component": "sync_workspace_files",
+      "workspace_files": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "mlflow_experiments": {
+        "created": 0,
+        "deleted": 0,
+        "skipped": 0,
+        "failed": 0
+      },
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 1.33,
+      "status": "success"
+    },
+    "sync_workspace_acls": {
+      "component": "sync_workspace_acls",
+      "objects_processed": 8,
+      "acls_applied": 11,
+      "acls_failed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 13.64,
+      "status": "success"
+    },
+    "sync_perms": {
+      "component": "sync_perms",
+      "grants_applied": 0,
+      "grants_skipped": 0,
+      "grants_failed": 0,
+      "objects_processed": 0,
+      "success": true,
+      "error_count": 0,
+      "duration_seconds": 12.33,
+      "status": "success"
+    }
+  },
+  "overall_status": "success"
+}
